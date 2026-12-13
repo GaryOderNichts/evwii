@@ -2,6 +2,7 @@
 #include <string>
 #include <memory>
 #include <cstring>
+#include <string_view>
 
 #include <wups.h>
 #include <wups/config_api.h>
@@ -89,32 +90,38 @@ static bool enable4sPower = true;
 
 static DMCUSource dmcuSource = DMCUSource::OpenDMCUFirm;
 
+// Defaults, also used by "reset to default" in the config menu
+static constexpr DMCUViewportAxis defaultViewportWidth = { 8, 704, 720 };
+static constexpr DMCUViewportAxis defaultViewportHeight = { 0, 480, 480 };
+static constexpr DMCUViewportAxis defaultViewportHeight_576i = { 0, 576, 576 };
+static constexpr uint8_t DMCU_KEEP_DEFAULT = 0xff;
+
 static DMCUViewport dmcuTVViewport = {
-    { 8, 704, 720 },
-    { 0, 480, 480 },
+    defaultViewportWidth,
+    defaultViewportHeight,
 };
 
 static DMCUViewport dmcuTVViewport_576i = {
-    { 8, 704, 720 },
-    { 0, 576, 576 },
+    defaultViewportWidth,
+    defaultViewportHeight_576i,
 };
 
 static DMCUViewport dmcuDRCViewport = {
-    { 8, 704, 720 },
-    { 0, 480, 480 },
+    defaultViewportWidth,
+    defaultViewportHeight,
 };
 
 static DMCUViewport dmcuDRCViewport_576i = {
-    { 8, 704, 720 },
-    { 0, 576, 576 },
+    defaultViewportWidth,
+    defaultViewportHeight_576i,
 };
 
 static ScalerOptions dmcuTVScalerOptions = {
-    .enabled = 0xff, .nearest = 0xff,
+    .enabled = DMCU_KEEP_DEFAULT, .nearest = DMCU_KEEP_DEFAULT,
 };
 
 static ScalerOptions dmcuDRCScalerOptions = {
-    .enabled = 0xff, .nearest = 0xff,
+    .enabled = DMCU_KEEP_DEFAULT, .nearest = DMCU_KEEP_DEFAULT,
 };
 
 void Patch_vWii_RTC_CONTROL1(void)
@@ -123,9 +130,9 @@ void Patch_vWii_RTC_CONTROL1(void)
         return;
     }
 
-    uint32_t val;
-    Mocha_IOSUKernelRead32(0x0501f838, &val);
-    if (val != 0x238000db) {
+    // Only patch the expected original instruction (also bails out if the read fails)
+    uint32_t val = 0;
+    if (Mocha_IOSUKernelRead32(0x0501f838, &val) != MOCHA_RESULT_SUCCESS || val != 0x238000db) {
         Mocha_DeInitLibrary();
         return;
     }
@@ -146,9 +153,8 @@ void Restore_vWii_RTC_CONTROL1(void)
         return;
     }
 
-    uint32_t val;
-    Mocha_IOSUKernelRead32(0x0501f838, &val);
-    if (val == 0x238000db) {
+    uint32_t val = 0;
+    if (Mocha_IOSUKernelRead32(0x0501f838, &val) != MOCHA_RESULT_SUCCESS || val == 0x238000db) {
         Mocha_DeInitLibrary();
         return;
     }
@@ -321,10 +327,11 @@ void selectDMCUScalerNearestCallback(ConfigItemMultipleValues* item, uint32_t i)
 
 WUPSConfigItemMultipleValues CreateDmcuViewportAxisConfigItem(const char* identifier, const char* displayName,
                                                               const std::span<const std::pair<const char*, DMCUViewportAxis>> presets,
-                                                              DMCUViewportAxis curValue)
+                                                              DMCUViewportAxis curValue, DMCUViewportAxis defaultValue)
 {
     uint32_t numPairs = presets.size();
     int curIdx = -1;
+    int defaultIdx = 0;
     std::vector<WUPSConfigItemMultipleValues::ValuePair> pairs(numPairs);
 
     for (uint32_t i = 0; i < numPairs; i++) {
@@ -332,6 +339,9 @@ WUPSConfigItemMultipleValues CreateDmcuViewportAxisConfigItem(const char* identi
         pairs[i].name = presets[i].first;
         if (curValue == presets[i].second) {
             curIdx = i;
+        }
+        if (defaultValue == presets[i].second) {
+            defaultIdx = i;
         }
     }
 
@@ -343,7 +353,7 @@ WUPSConfigItemMultipleValues CreateDmcuViewportAxisConfigItem(const char* identi
         customPair.name = "Custom";
     }
 
-    return WUPSConfigItemMultipleValues::CreateFromIndex(identifier, displayName, 0, curIdx, pairs, selectDMCUViewportCallback);
+    return WUPSConfigItemMultipleValues::CreateFromIndex(identifier, displayName, defaultIdx, curIdx, pairs, selectDMCUViewportCallback);
 }
 
 WUPSConfigItemMultipleValues CreateDmcuBoolConfigItem(const char* identifier, const char* displayName, uint8_t current,
@@ -356,7 +366,7 @@ WUPSConfigItemMultipleValues CreateDmcuBoolConfigItem(const char* identifier, co
     pairs[1].value = 1;
     pairs[2].name = "Disabled";
     pairs[2].value = 0;
-    return WUPSConfigItemMultipleValues::CreateFromValue(identifier, displayName, 0, current, pairs, callback);
+    return WUPSConfigItemMultipleValues::CreateFromValue(identifier, displayName, DMCU_KEEP_DEFAULT, current, pairs, callback);
 }
 
 WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle rootHandle)
@@ -385,22 +395,22 @@ WUPSConfigAPICallbackStatus ConfigMenuOpenedCallback(WUPSConfigCategoryHandle ro
         auto viewportCat = WUPSConfigCategory::Create("DMCU Viewport");
 
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuTVViewportWidth", "TV Viewport Width",
-                                                     viewportWidthPresetsTV, dmcuTVViewport.x));
+                                                     viewportWidthPresetsTV, dmcuTVViewport.x, defaultViewportWidth));
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuTVViewportHeight", "TV Viewport Height",
-                                                     viewportHeightPresetsTV, dmcuTVViewport.y));
+                                                     viewportHeightPresetsTV, dmcuTVViewport.y, defaultViewportHeight));
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuTVViewportWidth576i", "TV Viewport Width (576i)",
-                                                     viewportWidthPresetsTV, dmcuTVViewport_576i.x));
+                                                     viewportWidthPresetsTV, dmcuTVViewport_576i.x, defaultViewportWidth));
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuTVViewportHeight576i", "TV Viewport Height (576i)",
-                                                     viewportHeightPresetsTV_576i, dmcuTVViewport_576i.y));
+                                                     viewportHeightPresetsTV_576i, dmcuTVViewport_576i.y, defaultViewportHeight_576i));
 
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuDRCViewportWidth", "DRC Viewport Width",
-                                                     viewportWidthPresetsDRC, dmcuDRCViewport.x));
+                                                     viewportWidthPresetsDRC, dmcuDRCViewport.x, defaultViewportWidth));
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuDRCViewportHeight", "DRC Viewport Height",
-                                                     viewportHeightPresetsDRC, dmcuDRCViewport.y));
+                                                     viewportHeightPresetsDRC, dmcuDRCViewport.y, defaultViewportHeight));
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuDRCViewportWidth576i", "DRC Viewport Width (576i)",
-                                                     viewportWidthPresetsDRC, dmcuDRCViewport_576i.x));
+                                                     viewportWidthPresetsDRC, dmcuDRCViewport_576i.x, defaultViewportWidth));
         viewportCat.add(CreateDmcuViewportAxisConfigItem("dmcuDRCViewportHeight576i", "DRC Viewport Height (576i)",
-                                                     viewportHeightPresetsDRC_576i, dmcuDRCViewport_576i.y));
+                                                     viewportHeightPresetsDRC_576i, dmcuDRCViewport_576i.y, defaultViewportHeight_576i));
 
         auto scalerCat = WUPSConfigCategory::Create("DMCU Scaler");
 
@@ -443,10 +453,17 @@ template<typename ...Args> std::string string_format(const std::string& format, 
     return std::string(buf.get(), buf.get() + size - 1);
 }
 
+// Text of the bundled firmware without the trailing NUL that hexconv.py appends
+static std::string_view BundledFirmwareText()
+{
+    const char* text = reinterpret_cast<const char*>(dmcu_d_hex);
+    return std::string_view(text, strnlen(text, dmcu_d_hex_size));
+}
+
 static std::string GenerateCustomDMCUOptionsBlock()
 {
     std::string magic = string_format("\n@3500 %02X %02X", CUSTOM_MAGIC >> 8, CUSTOM_MAGIC & 0xff);
-    if (!std::strstr((const char*)dmcu_d_hex, magic.c_str())) {
+    if (BundledFirmwareText().find(magic) == std::string_view::npos) {
         OSFatal("evWii: Bundled firmware is unsupported");
         return "";
     }
@@ -524,8 +541,15 @@ DECL_FUNCTION(MCPError, MCP_CompatLoadAVFile, int32_t handle, void *ptr, uint32_
             return -1;
         }
 
-        fseek(f, 0, SEEK_END);
-        size_t dmcu_fw_size = ftell(f);
+        long fileSize = -1;
+        if (fseek(f, 0, SEEK_END) == 0) {
+            fileSize = ftell(f);
+        }
+        if (fileSize < 0) {
+            fclose(f);
+            return -1;
+        }
+        size_t dmcu_fw_size = static_cast<size_t>(fileSize);
         rewind(f);
 
         if (ptr) {
@@ -540,27 +564,19 @@ DECL_FUNCTION(MCPError, MCP_CompatLoadAVFile, int32_t handle, void *ptr, uint32_
         fclose(f);
         return 0;
     } else if (dmcuSource == DMCUSource::OpenDMCUFirm) {
+        // Layout: firmware text, options block, NUL. The size includes the NUL, as before.
+        // Offsets come from known lengths, so nothing depends on strlen over the output buffer.
+        const std::string_view firmware = BundledFirmwareText();
+        const std::string options = GenerateCustomDMCUOptionsBlock();
+
         if (ptr) {
-            memcpy(ptr, dmcu_d_hex, dmcu_d_hex_size);
+            char* buf = static_cast<char*>(ptr);
+            memcpy(buf, firmware.data(), firmware.size());
+            memcpy(buf + firmware.size(), options.data(), options.size());
+            buf[firmware.size() + options.size()] = '\0';
         }
 
-        *size = dmcu_d_hex_size;
-
-        std::string options = GenerateCustomDMCUOptionsBlock();
-        if (!options.empty()) {
-            if (ptr) {
-                char* buf = (char*) ptr + strlen((char*) ptr);
-
-                // copy options to the end of the AV file
-                strcpy(buf, options.c_str());
-                buf += options.length();
-
-                // Null terminate
-                *buf = '\0';
-            }
-
-            *size += options.length();
-        }
+        *size = firmware.size() + options.size() + 1;
 
         return 0;
     }
